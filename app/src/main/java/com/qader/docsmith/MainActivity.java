@@ -53,6 +53,7 @@ import java.util.Map;
 public class MainActivity extends Activity {
     private static final int REQ_FILE = 2;
     private static final int REQ_BACKUP = 3;
+    private final Map<String, InputStream> reads = new HashMap<>();
     private static final String RELEASE_API = "https://api.github.com/repos/muhammadaliqader/docsmith/releases/latest";
     private static final String HOME = "https://appassets.androidplatform.net/assets/index.html";
     private WebView web;
@@ -363,6 +364,92 @@ public class MainActivity extends Activity {
                     js("window.nativeBackupTarget&&window.nativeBackupTarget('')");
                 }
             });
+        }
+
+        /** Lets the user point at a backup file that already exists, such as one made on another device. */
+        @JavascriptInterface
+        public void pickExistingTarget() {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("*/*");
+                    i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/zip", "application/x-zip-compressed", "application/octet-stream"});
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    startActivityForResult(i, REQ_BACKUP);
+                } catch (Exception e) {
+                    js("window.nativeBackupTarget&&window.nativeBackupTarget('')");
+                }
+            });
+        }
+
+        /** When the backup file last changed and how big it is, to notice changes made by another device. */
+        @JavascriptInterface
+        public String targetInfo() {
+            String u = backupTarget();
+            if (u.isEmpty()) return "";
+            long mod = 0, size = -1;
+            try (Cursor c = getContentResolver().query(Uri.parse(u), null, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    int k = c.getColumnIndex(android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED);
+                    if (k >= 0 && !c.isNull(k)) mod = c.getLong(k);
+                    int z = c.getColumnIndex(OpenableColumns.SIZE);
+                    if (z >= 0 && !c.isNull(z)) size = c.getLong(z);
+                }
+            } catch (Exception e) {
+                return "";
+            }
+            return mod + ":" + size;
+        }
+
+        @JavascriptInterface
+        public String readBegin(String uri) {
+            try {
+                InputStream in = getContentResolver().openInputStream(Uri.parse(uri));
+                if (in == null) return "";
+                String id = "r" + System.nanoTime();
+                synchronized (reads) {
+                    reads.put(id, in);
+                }
+                return id;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        /** The next piece of the file as base64; an empty string at the end; "!" if reading failed. */
+        @JavascriptInterface
+        public String readChunk(String id) {
+            InputStream in;
+            synchronized (reads) {
+                in = reads.get(id);
+            }
+            if (in == null) return "!";
+            try {
+                byte[] buf = new byte[3 * 128 * 1024];
+                int got = 0;
+                while (got < buf.length) {
+                    int n = in.read(buf, got, buf.length - got);
+                    if (n < 0) break;
+                    got += n;
+                }
+                if (got == 0) return "";
+                return Base64.encodeToString(buf, 0, got, Base64.NO_WRAP);
+            } catch (Exception e) {
+                return "!";
+            }
+        }
+
+        @JavascriptInterface
+        public void readEnd(String id) {
+            InputStream in;
+            synchronized (reads) {
+                in = reads.remove(id);
+            }
+            try {
+                if (in != null) in.close();
+            } catch (Exception ignored) {
+            }
         }
 
         @JavascriptInterface
