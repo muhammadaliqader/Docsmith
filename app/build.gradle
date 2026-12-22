@@ -1,0 +1,46 @@
+plugins { id 'com.android.application' }
+
+def ksFile = System.getenv('KEYSTORE_FILE')
+
+android {
+    namespace 'com.qader.docsmith'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.qader.docsmith'
+        minSdk 29
+        targetSdk 35
+        versionCode((System.getenv('VERSION_CODE') ?: '1') as int)
+        versionName '1.' + (System.getenv('VERSION_CODE') ?: '0')
+    }
+    signingConfigs {
+        release {
+            if (ksFile) {
+                storeFile file(ksFile)
+                storePassword System.getenv('KEYSTORE_PASSWORD')
+                keyAlias 'docsmith'
+                keyPassword System.getenv('KEYSTORE_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (ksFile) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    // The app's pages are already small files; compressing them again only slows opening.
+    androidResources { noCompress += ['js', 'ttf', 'html'] }
+    lint { checkReleaseBuilds false; abortOnError false }
+}
+
+dependencies {
+    // Serves the app's own pages to the web view from inside the APK.
+    implementation 'androidx.webkit:webkit:1.12.1'
+    // Gemini Nano on the phone, where the phone has it. Nothing is sent to a server.
+    implementation 'com.google.mlkit:genai-prompt:1.0.0'
+}

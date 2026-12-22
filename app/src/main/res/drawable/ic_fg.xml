@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- the Docsmith mark: a page shaped like a D, with three lines of text -->
+    <group android:translateX="18" android:translateY="17" android:scaleX="1.15" android:scaleY="1.15">
+        <path android:fillColor="#6FD3C7" android:pathData="M19,13h14a19,19 0 0 1 0,38H19z" />
+        <path android:fillColor="#0E1726" android:pathData="M27.8,25h9.4a1.8,1.8 0 0 1 0,3.6h-9.4a1.8,1.8 0 0 1 0,-3.6z" />
+        <path android:fillColor="#0E1726" android:pathData="M27.8,32h9.4a1.8,1.8 0 0 1 0,3.6h-9.4a1.8,1.8 0 0 1 0,-3.6z" />
+        <path android:fillColor="#0E1726" android:pathData="M27.8,39h4.4a1.8,1.8 0 0 1 0,3.6h-4.4a1.8,1.8 0 0 1 0,-3.6z" />
+    </group>
+</vector>
