@@ -99,7 +99,6 @@ const ASK = { scope: null, thread: [] };
 async function askSheet() {
   const metas = (await DB.all('meta')).filter(m => !m.deleted).sort((a, b) => b.time - a.time); if (ED.doc) await persist();
   const all = ED.doc && !metas.some(m => m.id === ED.doc.id) ? [{ id: ED.doc.id, name: ED.doc.name, time: Date.now() }, ...metas] : metas;
-  if (!all.length) return dialog({ title: 'No files yet', body: 'Open or scan a file first. Then you can ask questions about it here.', cancel: null });
   if (!ASK.scope || ![...ASK.scope].every(id => all.some(m => m.id === id))) ASK.scope = new Set(ED.doc ? [ED.doc.id] : all.map(m => m.id));
   if (ED.doc && !ASK.keep) ASK.scope = new Set([ED.doc.id]); ASK.keep = false;
   const thread = h('div', { class: 'list' }), inp = h('input', { type: 'text', placeholder: 'Ask about your files…', 'aria-label': 'Your question', enterkeyhint: 'send' }), scope = h('div', { class: 'askscope', role: 'group', 'aria-label': 'Which files to look in' }), note = h('small', { style: { color: 'var(--mute)' } });
