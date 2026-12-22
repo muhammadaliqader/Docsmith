@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- No INTERNET permission on purpose: the app cannot send anything off the phone. -->
+<!-- Internet is used for one thing only: asking GitHub whether a newer version exists.
+     The app's pages are blocked from the network in MainActivity, so documents stay on the phone
+     unless the user saves a backup to a place they choose (for example Google Drive). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
-    <!-- Libraries ask for network access; it is removed so documents can never leave the phone. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"

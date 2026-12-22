@@ -74,6 +74,3 @@ TOOLS.push({ id: 'quiz', cat: 'read', ic: 'check', name: 'Test me', sub: 'Quiz q
   s.querySelector('header h2').textContent = 'Assistant';
   const b = h('button', { class: 'chip', 'data-quiz': '1', onclick: () => quizSheet(), html: ic('check') + '<span>Test me</span>', style: { display: 'inline-flex', alignItems: 'center', gap: '6px' } }); quick.insertBefore(b, quick.children[3] || null); }; }
 
-/* ---------- updates: opens the app's release page ---------- */
-{ const rs = renderSettings; renderSettings = function () { rs(); const S = $('#settings'); if (!S || !(window.DocsmithNative && DocsmithNative.openLink)) return; const about = S.querySelector('.about'); if (!about || S.querySelector('#btnUpdate')) return;
-  about.after(h('button', { class: 'opt', id: 'btnUpdate', onclick: () => { try { DocsmithNative.openLink(REPO_URL + '/releases/latest'); } catch (e) { toast('The update page could not be opened'); } } }, h('span', { class: 'oi', html: ic('rot') }), h('span', { class: 'grow' }, h('b', {}, 'Check for updates'), h('small', {}, 'Opens the download page. Compare it with your version above.')))); }; }

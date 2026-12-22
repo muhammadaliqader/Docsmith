@@ -5,6 +5,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.database.Cursor;
 import android.graphics.Color;
@@ -31,10 +32,14 @@ import androidx.webkit.WebViewAssetLoader;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
@@ -47,6 +52,8 @@ import java.util.Map;
  */
 public class MainActivity extends Activity {
     private static final int REQ_FILE = 2;
+    private static final int REQ_BACKUP = 3;
+    private static final String RELEASE_API = "https://api.github.com/repos/muhammadaliqader/docsmith/releases/latest";
     private static final String HOME = "https://appassets.androidplatform.net/assets/index.html";
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
@@ -81,7 +88,14 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                return loader.shouldInterceptRequest(request.getUrl());
+                Uri u = request.getUrl();
+                String scheme = u.getScheme();
+                // The pages may only load what is inside the app. They can never reach the internet,
+                // so a document cannot leave the phone through them. Only the update check below goes online.
+                if (("http".equals(scheme) || "https".equals(scheme)) && !"appassets.androidplatform.net".equals(u.getHost())) {
+                    return new WebResourceResponse("text/plain", "utf-8", 403, "Blocked", new HashMap<String, String>(), new ByteArrayInputStream(new byte[0]));
+                }
+                return loader.shouldInterceptRequest(u);
             }
 
             @Override
@@ -163,6 +177,20 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (req == REQ_BACKUP) {
+            String picked = "";
+            if (res == RESULT_OK && data != null && data.getData() != null) {
+                Uri u = data.getData();
+                try {
+                    getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                } catch (Exception ignored) {
+                }
+                picked = u.toString();
+                prefs().edit().putString("backupUri", picked).apply();
+            }
+            js("window.nativeBackupTarget&&window.nativeBackupTarget(" + JSONObject.quote(picked) + ")");
+            return;
+        }
         if (req != REQ_FILE || fileCallback == null) return;
         Uri[] out = null;
         if (res == RESULT_OK && data != null) {
@@ -176,6 +204,23 @@ public class MainActivity extends Activity {
         }
         fileCallback.onReceiveValue(out);
         fileCallback = null;
+    }
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences("docsmith", MODE_PRIVATE);
+    }
+
+    private void js(final String code) {
+        runOnUiThread(() -> web.evaluateJavascript(code, null));
+    }
+
+    private int installedCode() {
+        try {
+            PackageInfo p = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return (int) (Build.VERSION.SDK_INT >= 28 ? p.getLongVersionCode() : p.versionCode);
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     /** Back closes whatever is open in the page first; only from the home screen does it leave the app. */
@@ -263,6 +308,113 @@ public class MainActivity extends Activity {
             }
         }
 
+        @JavascriptInterface
+        public int versionCode() {
+            return installedCode();
+        }
+
+        /** Asks GitHub which version is the newest. Sends nothing about the phone or its files. */
+        @JavascriptInterface
+        public void checkUpdate() {
+            new Thread(() -> {
+                int latest = -1;
+                String url = "";
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL(RELEASE_API).openConnection();
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(8000);
+                    c.setRequestProperty("Accept", "application/vnd.github+json");
+                    c.setRequestProperty("User-Agent", "Docsmith");
+                    if (c.getResponseCode() == 200) {
+                        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                        try (InputStream in = c.getInputStream()) {
+                            byte[] buf = new byte[8192];
+                            int n;
+                            while ((n = in.read(buf)) > 0 && bo.size() < 400000) bo.write(buf, 0, n);
+                        }
+                        JSONObject o = new JSONObject(bo.toString("UTF-8"));
+                        java.util.regex.Matcher m = java.util.regex.Pattern.compile("1\\.(\\d+)").matcher(o.optString("name", ""));
+                        if (m.find()) latest = Integer.parseInt(m.group(1));
+                        org.json.JSONArray assets = o.optJSONArray("assets");
+                        if (assets != null && assets.length() > 0) url = assets.getJSONObject(0).optString("browser_download_url", "");
+                    } else if (c.getResponseCode() == 404) {
+                        latest = 0;
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+                js("window.nativeUpdate&&window.nativeUpdate(" + latest + "," + installedCode() + "," + JSONObject.quote(url) + ")");
+            }).start();
+        }
+
+        /** Lets the user choose where the backup file lives, for example a folder in Google Drive. */
+        @JavascriptInterface
+        public void pickBackupTarget(final String name) {
+            runOnUiThread(() -> {
+                try {
+                    Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    i.setType("application/zip");
+                    i.putExtra(Intent.EXTRA_TITLE, name);
+                    startActivityForResult(i, REQ_BACKUP);
+                } catch (Exception e) {
+                    js("window.nativeBackupTarget&&window.nativeBackupTarget('')");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public String backupTarget() {
+            String u = prefs().getString("backupUri", "");
+            if (u.isEmpty()) return "";
+            for (android.content.UriPermission p : getContentResolver().getPersistedUriPermissions()) {
+                if (p.getUri().toString().equals(u) && p.isWritePermission()) return u;
+            }
+            return "";
+        }
+
+        @JavascriptInterface
+        public String backupTargetName() {
+            String u = backupTarget();
+            if (u.isEmpty()) return "";
+            try (Cursor c = getContentResolver().query(Uri.parse(u), null, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    int k = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                    if (k >= 0) return c.getString(k);
+                }
+            } catch (Exception ignored) {
+            }
+            return "Backup file";
+        }
+
+        @JavascriptInterface
+        public void forgetBackupTarget() {
+            String u = prefs().getString("backupUri", "");
+            prefs().edit().remove("backupUri").apply();
+            try {
+                if (!u.isEmpty()) getContentResolver().releasePersistableUriPermission(Uri.parse(u), Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            } catch (Exception ignored) {
+            }
+        }
+
+        /** Starts writing over the chosen backup file. The pieces go through saveChunk, then saveEnd. */
+        @JavascriptInterface
+        public String writeBegin(String uri) {
+            try {
+                OutputStream out = getContentResolver().openOutputStream(Uri.parse(uri), "wt");
+                if (out == null) return "";
+                String id = "w" + System.nanoTime();
+                synchronized (saves) {
+                    saves.put(id, new Object[]{null, out});
+                }
+                return id;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
         /** Match the phone's status and navigation bars to the theme chosen in the app. */
         @JavascriptInterface
         public void bars(final String bg, final boolean dark) {
@@ -329,13 +481,14 @@ public class MainActivity extends Activity {
             if (s == null) return "";
             try {
                 ((OutputStream) s[1]).close();
+                if (s[0] == null) return "ok";
                 ContentValues v = new ContentValues();
                 v.put(MediaStore.MediaColumns.IS_PENDING, 0);
                 getContentResolver().update((Uri) s[0], v, null, null);
                 return s[0].toString();
             } catch (Exception e) {
                 try {
-                    getContentResolver().delete((Uri) s[0], null, null);
+                    if (s[0] != null) getContentResolver().delete((Uri) s[0], null, null);
                 } catch (Exception ignored) {
                 }
                 return "";
