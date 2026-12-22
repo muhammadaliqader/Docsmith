@@ -69,11 +69,31 @@ async function docxToPdf(buf, step) {
   } catch (e) { throw new Error('This Word file could not be converted. If it is an old .doc file, save it as .docx first.'); }
   finally { host.remove(); }
 }
+// Pictures a browser cannot draw: TIFF is redrawn as PNG inside the file; EMF/WMF are counted so the user is told.
+async function pptxFixMedia(buf) {
+  const Z = await libZip(), zip = await Z.loadAsync(buf); let lost = 0, changed = false;
+  const names = Object.keys(zip.files).filter(n => n.startsWith('ppt/media/') && !zip.files[n].dir);
+  for (const n of names) {
+    const ext = n.split('.').pop().toLowerCase();
+    if (ext === 'emf' || ext === 'wmf') { lost++; continue; }
+    if (ext !== 'tif' && ext !== 'tiff') continue;
+    try {
+      const U = await loadLib('utif.js', () => window.UTIF), ab = await zip.files[n].async('arraybuffer');
+      const ifds = U.decode(ab), f = ifds.slice().sort((a, b) => (b.t256 ? b.t256[0] : 0) - (a.t256 ? a.t256[0] : 0))[0]; U.decodeImage(ab, f);
+      const c = document.createElement('canvas'); c.width = f.width; c.height = f.height;
+      c.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(U.toRGBA8(f).buffer), f.width, f.height), 0, 0);
+      zip.file(n, dataURLBytes(c.toDataURL('image/png'))); changed = true;
+    } catch (e) { lost++; }
+  }
+  return { buf: changed ? await zip.generateAsync({ type: 'arraybuffer' }) : buf, lost };
+}
 async function pptxToPdf(buf, step) {
   step && step('Reading the slides', .1);
-  const pp = await libPptx(), h2c = await libH2C(); const host = offstage(960);
+  const pp = await libPptx(), h2c = await libH2C(); const host = offstage(960); let lost = 0;
   try {
+    try { const r = await pptxFixMedia(buf); buf = r.buf; lost = r.lost; } catch (e) { }
     const pv = pp.init(host, { width: 960, height: 540 }); await pv.preview(buf); await sleep(150);
+    await Promise.all($$('img', host).map(im => im.complete ? 0 : new Promise(r => { im.onload = im.onerror = r; setTimeout(r, 8000); })));
     const slides = $$('.pptx-preview-slide-wrapper', host); if (!slides.length) throw new Error('empty');
     const out = await PDFLib.PDFDocument.create();
     for (let n = 0; n < slides.length; n++) {
@@ -83,6 +103,7 @@ async function pptxToPdf(buf, step) {
       const jpg = await out.embedJpg(dataURLBytes(c.toDataURL('image/jpeg', .9))); const w = 720, hh = w * c.height / c.width;
       out.addPage([w, hh]).drawImage(jpg, { x: 0, y: 0, width: w, height: hh }); await sleep(0);
     }
+    if (lost) setTimeout(() => toast(lost === 1 ? 'One picture is in an old Windows format (EMF/WMF) and could not be shown' : lost + ' pictures are in an old Windows format (EMF/WMF) and could not be shown'), 900);
     return out.save();
   } catch (e) { throw new Error('This PowerPoint file could not be converted. Try exporting it to PDF from PowerPoint, then open the PDF here.'); }
   finally { host.remove(); }
