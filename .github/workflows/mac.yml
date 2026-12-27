@@ -1,0 +1,51 @@
+name: Build Mac app
+on:
+  push:
+    branches: [main]
+    paths: ['mac/**', 'web/**', '.github/workflows/mac.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docsmith.app
+        id: build
+        continue-on-error: true
+        run: |
+          mkdir -p ci
+          set -o pipefail
+          sh mac/build.sh 2>&1 | tee ci/build.log
+      - name: Start the app once and record what it shows
+        if: steps.build.outcome == 'success'
+        continue-on-error: true
+        run: |
+          DOCSMITH_SELFTEST="$PWD/ci" DOCSMITH_SELFTEST_FILE="$PWD/mac/test.pdf" out/Docsmith.app/Contents/MacOS/Docsmith > ci/run.log 2>&1 &
+          for i in $(seq 1 60); do [ -f ci/selftest.png ] && break; sleep 1; done
+          sleep 2; pkill Docsmith || true
+          cat ci/selftest.json || echo "no self-test result"
+      # The build log and the self-test go to the ci-logs branch, so a failed build can be read and fixed.
+      - name: Keep the build log
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "${{ steps.build.outcome }} $GITHUB_SHA $(date -u +%FT%TZ)" > ci/status.txt
+          cd ci && git init -q && git add -A
+          git -c user.name=docsmith-ci -c user.email=ci@users.noreply.github.com commit -qm "Mac build log for $GITHUB_SHA"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/ci-logs
+      # A separate, pre-release entry: the Android app looks at the "latest" release and must not see this one.
+      - name: Publish the Mac app
+        if: steps.build.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="$(cat mac/version.txt)"
+          gh release delete mac --cleanup-tag --yes || true
+          gh release create mac out/Docsmith-mac.zip --target "$GITHUB_SHA" --prerelease --title "Docsmith for Mac 1.$V" --notes "Docsmith for Apple silicon Macs. Unzip, move Docsmith to Applications, and open it."
+      - name: Fail the run if the build failed
+        if: steps.build.outcome != 'success'
+        run: exit 1
